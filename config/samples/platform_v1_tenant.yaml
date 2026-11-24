@@ -1,0 +1,13 @@
+apiVersion: platform.capgemini.com/v1
+kind: Tenant
+metadata:
+  labels:
+    app.kubernetes.io/name: tenant-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: team-a
+spec:
+  size: medium
+  storage:
+    size: 100Gi
+  network:
+    isolation: strict
