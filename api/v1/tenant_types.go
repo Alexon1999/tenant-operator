@@ -27,11 +27,10 @@ import (
 type TenantSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:default=medium
-	Size	string `json:"size"`
-	Storage	StorageSpec `json:"storage"`
+	Size    string      `json:"size"`
+	Storage StorageSpec `json:"storage"`
 	Network NetworkSpec `json:"network"`
 }
-
 
 type StorageSpec struct {
 	Size string `json:"size"` // ex: "100Gi"
@@ -42,11 +41,10 @@ type NetworkSpec struct {
 	Isolation string `json:"isolation"` //  strict|open
 }
 
-
 // TenantStatus defines the observed state of Tenant.
 type TenantStatus struct {
-	Phase	string `json:"phase,omitempty"`
-	Ready	bool `json:"ready"`
+	Phase   string `json:"phase,omitempty"`
+	Ready   bool   `json:"ready"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -54,15 +52,15 @@ type TenantStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Ready",type=boolean,JSONPath=".status.ready"
 type Tenant struct {
-    metav1.TypeMeta   `json:",inline"`
-    metav1.ObjectMeta `json:"metadata,omitempty"`
-    Spec   TenantSpec   `json:"spec,omitempty"`
-    Status TenantStatus `json:"status,omitempty"`
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              TenantSpec   `json:"spec,omitempty"`
+	Status            TenantStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 type TenantList struct {
-    metav1.TypeMeta `json:",inline"`
-    metav1.ListMeta `json:"metadata,omitempty"`
-    Items []Tenant `json:"items"`
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Tenant `json:"items"`
 }
