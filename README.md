@@ -6,6 +6,20 @@
 
 ## Getting Started
 
+### Tenant scope and migration
+
+Tenants are cluster-scoped and must not specify `metadata.namespace`. Their names
+must be unique across the cluster. A newly created Namespace is owned by its
+Tenant and can be garbage-collected when that Tenant is deleted. Existing
+Namespaces are not automatically adopted.
+
+The scope of an installed CRD cannot be changed in place. Before migrating from
+the namespaced CRD, back up all Tenant resources and plan for duplicate names
+across namespaces. Replacing the CRD deletes its existing custom resources;
+preserve any dependent resources as needed, then install the cluster-scoped CRD
+and recreate the Tenants without `metadata.namespace` or server-managed
+metadata. Review the impact on existing Namespaces before deleting resources.
+
 ### Prerequisites
 - go version v1.24.6+
 - docker version 17.03+.

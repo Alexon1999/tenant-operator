@@ -1,0 +1,177 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+)
+
+// TenantReconciler reconciles a Tenant object
+type TenantReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+}
+
+// +kubebuilder:rbac:groups=platform.capgemini.com,resources=tenants,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=platform.capgemini.com,resources=tenants/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=platform.capgemini.com,resources=tenants/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
+// Reconcile is part of the main kubernetes reconciliation loop which aims to
+// move the current state of the cluster closer to the desired state.
+// TODO(user): Modify the Reconcile function to compare the state specified by
+// the Tenant object against the actual cluster state, and then
+// perform operations to make the cluster state reflect the state specified by
+// the user.
+//
+// For more details, check Reconcile and its Result here:
+// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+	log.Info("Reconciling tenant", "name", req.Name)
+
+	// TODO(user): your logic here
+	// Récupérer le Tenant, créer le Namespace/Quota (J3 après-midi)
+
+	tenant := &platformv1.Tenant{}
+	if err := r.Get(ctx, req.NamespacedName, tenant); err != nil {
+		if k8serrors.IsNotFound(err) {
+			log.Info("Tenant resource not found. Ignoring since object must be deleted.")
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("failed to get tenant: %w", err)
+	}
+
+	if _, err := r.ensureNamespace(ctx, tenant); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure namespace :%w", err)
+	}
+	if _, err := r.ensureQuota(ctx, tenant); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure quota :%w", err)
+	}
+
+	tenant.Status.Phase = "Ready"
+	tenant.Status.Ready = true
+	tenant.Status.Message = "Tenant provisioned"
+	if err := r.Status().Update(ctx, tenant); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to update tenant status: %w", err)
+	}
+
+	log.Info("Tenant provisioned", "name", tenant.Name)
+	return ctrl.Result{}, nil
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *TenantReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		// Uncomment the following line adding a pointer to an instance of the controlled resource as an argument
+		For(&platformv1.Tenant{}).
+		Owns(&corev1.Namespace{}).
+		Owns(&corev1.ResourceQuota{}).
+		Complete(r)
+}
+
+func (r *TenantReconciler) ensureNamespace(ctx context.Context, tenant *platformv1.Tenant) (bool, error) {
+	log := logf.FromContext(ctx)
+	log.Info("Ensuring namespace and resource quota for tenant", "name", tenant.Name)
+
+	ns := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: tenant.Name,
+		},
+	}
+
+	// TODO: Reconcile Error
+	if err := ctrl.SetControllerReference(tenant, ns, r.Scheme); err != nil {
+		return false, err
+	}
+
+	err := r.Client.Get(ctx, client.ObjectKeyFromObject(ns), ns)
+	if err == nil {
+		log.Info("Namespace already exists", "namespace", ns.Name)
+		return false, nil
+	}
+	if !k8serrors.IsNotFound(err) {
+		return false, err
+	}
+
+	if err := r.Client.Create(ctx, ns); err != nil {
+		if k8serrors.IsAlreadyExists(err) {
+			log.Info("Namespace created concurrently", "namespace", ns.Name)
+			return false, nil
+		}
+		return false, err
+	}
+
+	log.Info("Ensured namespace", "namespace", ns.Name)
+	return true, nil
+}
+
+func (r *TenantReconciler) ensureQuota(ctx context.Context, tenant *platformv1.Tenant) (bool, error) {
+	log := logf.FromContext(ctx)
+
+	log.Info("Ensuring resource quota for tenant", "name", tenant.Name)
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "tenant-quota",
+			Namespace: tenant.Name,
+		},
+		Spec: corev1.ResourceQuotaSpec{
+			Hard: corev1.ResourceList{
+				corev1.ResourceRequestsCPU:    resource.MustParse("2"),
+				corev1.ResourceRequestsMemory: resource.MustParse("8Gi"),
+			},
+		},
+	}
+
+	// TODO: Reconcile Error
+	if err := ctrl.SetControllerReference(tenant, quota, r.Scheme); err != nil {
+		return false, err
+	}
+
+	err := r.Client.Get(ctx, client.ObjectKeyFromObject(quota), quota)
+	if err == nil {
+		log.Info("Resource quota already exists", "namespace", quota.Namespace)
+		return false, nil
+	}
+	if !k8serrors.IsNotFound(err) {
+		return false, err
+	}
+
+	if err := r.Client.Create(ctx, quota); err != nil {
+		if k8serrors.IsAlreadyExists(err) {
+			log.Info("Resource quota created concurrently", "namespace", quota.Namespace)
+			return false, nil
+		}
+		return false, err
+	}
+
+	log.Info("Ensured resource quota", "namespace", quota.Namespace)
+	return true, nil
+}
