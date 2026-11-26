@@ -147,3 +147,27 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
+
+# Tous les commandes utiles
+
+```bash
+make generate    # deepcopy (si types touchés)
+make manifests   # CRD + RBAC
+make install     # CRD/RBAC dans le cluster
+make run         # controller local sur kind
+make test        # tests envtest
+```
+
+init go
+```bash
+go mod init <module-name>
+```
+init kubebuilder project
+```bash
+kubebuilder init --domain <domain> --repo <module-name>
+```
+create api
+
+```bash
+kubebuilder create api --group <group> --version <version> --kind <kind>
+```
