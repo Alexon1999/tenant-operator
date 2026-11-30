@@ -1,0 +1,74 @@
+// Package storage provisionne le stockage des tenants.
+package storage
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+)
+
+// Service provisionne un PersistentVolumeClaim pour un tenant.
+type Service struct {
+	client client.Client
+}
+
+// NewService construit le service avec le client injecté.
+func NewService(c client.Client) *Service {
+	return &Service{client: c}
+}
+
+// EnsurePVC applique le pattern Ensure au PVC du tenant.
+// Il retourne le PVC, l'état bound (= status.phase == Bound) et l'erreur.
+func (s *Service) EnsurePVC(
+	ctx context.Context,
+	tenant *platformv1.Tenant,
+	pvcName string,
+) (*corev1.PersistentVolumeClaim, bool, error) {
+	log := log.FromContext(ctx)
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: tenant.Name,
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{
+				corev1.ReadWriteOnce,
+			},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: resource.MustParse(tenant.Spec.Storage.Size),
+				},
+			},
+		},
+	}
+
+	existing := &corev1.PersistentVolumeClaim{}
+	err := s.client.Get(ctx, client.ObjectKeyFromObject(pvc), existing)
+	if err == nil {
+		log.Info("PVC already exists", "pvc", existing.Name, "namespace", existing.Namespace)
+		return existing, existing.Status.Phase == corev1.ClaimBound, nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return nil, false, err
+	}
+
+	if err := s.client.Create(ctx, pvc); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			log.Info("PVC created concurrently", "pvc", pvc.Name)
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("failed to create PVC: %w", err)
+	}
+
+	log.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", tenant.Spec.Storage.Size)
+	return nil, false, nil
+}

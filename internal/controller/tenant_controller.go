@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -26,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/storage"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -74,6 +76,23 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	if _, err := r.ensureQuota(ctx, tenant); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure quota :%w", err)
+	}
+
+	storageSvc := storage.NewService(r.Client)
+	// dans Reconcile, après ensureQuota :
+	_, bound, err := storageSvc.EnsurePVC(ctx, tenant, "tenant-storage")
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure PVC: %w", err)
+	}
+
+	if !bound {
+		tenant.Status.Phase = "Provisioning"
+		tenant.Status.Ready = false
+		tenant.Status.Message = "Waiting for PVC binding"
+		if err := r.Status().Update(ctx, tenant); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to update tenant status: %w", err)
+		}
+		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 
 	tenant.Status.Phase = "Ready"
