@@ -27,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/network"
 	"platform.capgemini.com/tenant-operator/internal/storage"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -78,6 +79,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, fmt.Errorf("failed to ensure quota :%w", err)
 	}
 
+	// ensure storage
 	storageSvc := storage.NewService(r.Client)
 	// dans Reconcile, après ensureQuota :
 	_, bound, err := storageSvc.EnsurePVC(ctx, tenant, "tenant-storage")
@@ -93,6 +95,12 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, fmt.Errorf("failed to update tenant status: %w", err)
 		}
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
+	}
+
+	// ensure Network
+	networkSvc := network.NewService(r.Client)
+	if _, err := networkSvc.EnsureNetworkPolicy(ctx, tenant, tenant.Name); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure NetworkPolicy: %w", err)
 	}
 
 	tenant.Status.Phase = "Ready"

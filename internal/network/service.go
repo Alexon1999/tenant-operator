@@ -1,0 +1,98 @@
+// Package network applique l'isolation réseau des tenants.
+package network
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+)
+
+// Service applique les NetworkPolicies des tenants.
+type Service struct {
+	client client.Client
+}
+
+// NewService construit le service avec le client injecté.
+func NewService(c client.Client) *Service {
+	return &Service{client: c}
+}
+
+// EnsureNetworkPolicy applique l'isolation du tenant.
+// strict → crée la policy ; open → ne crée rien.
+func (s *Service) EnsureNetworkPolicy(
+	ctx context.Context,
+	tenant *platformv1.Tenant,
+	ns string,
+) (created bool, err error) {
+	log := log.FromContext(ctx)
+
+	if tenant.Spec.Network.Isolation != "strict" {
+		log.Info("Isolation is open, no NetworkPolicy", "tenant", tenant.Name)
+		return false, nil
+	}
+
+	udp := corev1.ProtocolUDP
+	dnsPort := intstr.FromInt32(53)
+
+	pol := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "tenant-isolation",
+			Namespace: ns,
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{}, // vide : tout le namespace
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress,
+				networkingv1.PolicyTypeEgress,
+			},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				{
+					To: []networkingv1.NetworkPolicyPeer{
+						{
+							NamespaceSelector: &metav1.LabelSelector{
+								MatchLabels: map[string]string{
+									"kubernetes.io/metadata.name": "kube-system",
+								},
+							},
+						},
+					},
+					Ports: []networkingv1.NetworkPolicyPort{
+						{
+							Protocol: &udp,
+							Port:     &dnsPort,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// Get → Create with Ensure pattern
+	err = s.client.Get(ctx, client.ObjectKeyFromObject(pol), &networkingv1.NetworkPolicy{})
+	if err == nil {
+		log.Info("NetworkPolicy already exists", "namespace", ns)
+		return false, nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+
+	if err := s.client.Create(ctx, pol); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to create NetworkPolicy: %w", err)
+	}
+	log.Info("Ensured NetworkPolicy", "namespace", ns)
+	return true, nil
+}
