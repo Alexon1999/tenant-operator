@@ -13,6 +13,7 @@ import (
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 )
 
+// go test ./internal/storage/...
 func TestService_EnsurePVC_CreatesWithSize(t *testing.T) {
 	tenant := &platformv1.Tenant{}
 	tenant.Name = "team-a"
