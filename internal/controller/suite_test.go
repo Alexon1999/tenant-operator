@@ -21,17 +21,23 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -80,6 +86,18 @@ var _ = BeforeSuite(func() {
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(k8sClient).NotTo(BeNil())
+
+	By("starting the controller manager")
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:  scheme.Scheme,
+		Metrics: metricsserver.Options{BindAddress: "0"},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect((&TenantReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr)).To(Succeed())
+	go func() {
+		defer GinkgoRecover()
+		Expect(mgr.Start(ctx)).To(Succeed())
+	}()
 })
 
 var _ = AfterSuite(func() {
@@ -111,3 +129,29 @@ func getFirstFoundEnvTestBinaryDir() string {
 	}
 	return ""
 }
+
+var _ = Describe("Reconciliation complète (envtest)", func() {
+	It("provisionne Namespace, Quota, PVC et NetworkPolicy", func() {
+		tenant := &platformv1.Tenant{}
+		tenant.Name = "team-integration"
+		tenant.Spec.Size = "medium"
+		tenant.Spec.Storage.Size = "100Gi"
+		tenant.Spec.Network.Isolation = "strict"
+		Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+
+		Eventually(func() bool {
+			ns := &corev1.Namespace{}
+			return k8sClient.Get(ctx, types.NamespacedName{Name: "team-integration"}, ns) == nil
+		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
+
+		Eventually(func() bool {
+			pvc := &corev1.PersistentVolumeClaim{}
+			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-storage", Namespace: "team-integration"}, pvc) == nil
+		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
+
+		Eventually(func() bool {
+			pol := &networkingv1.NetworkPolicy{}
+			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-isolation", Namespace: "team-integration"}, pol) == nil
+		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
+	})
+})

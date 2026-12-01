@@ -81,6 +81,12 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, fmt.Errorf("failed to ensure quota :%w", err)
 	}
 
+	// ensure Network
+	networkSvc := network.NewService(r.Client)
+	if _, err := networkSvc.EnsureNetworkPolicy(ctx, tenant, tenant.Name); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to ensure NetworkPolicy: %w", err)
+	}
+
 	// ensure storage
 	storageSvc := storage.NewService(r.Client)
 	// dans Reconcile, après ensureQuota :
@@ -97,12 +103,6 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, fmt.Errorf("failed to update tenant status: %w", err)
 		}
 		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
-	}
-
-	// ensure Network
-	networkSvc := network.NewService(r.Client)
-	if _, err := networkSvc.EnsureNetworkPolicy(ctx, tenant, tenant.Name); err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to ensure NetworkPolicy: %w", err)
 	}
 
 	tenant.Status.Phase = "Ready"
