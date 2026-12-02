@@ -133,25 +133,27 @@ func getFirstFoundEnvTestBinaryDir() string {
 var _ = Describe("Reconciliation complète (envtest)", func() {
 	It("provisionne Namespace, Quota, PVC et NetworkPolicy", func() {
 		tenant := &platformv1.Tenant{}
-		tenant.Name = "team-integration"
+		tenant_name := "team-integration"
+		tenant.Name = tenant_name
 		tenant.Spec.Size = "medium"
-		tenant.Spec.Storage.Size = "100Gi"
+		tenant_storage_size := testStorageSize
+		tenant.Spec.Storage.Size = tenant_storage_size
 		tenant.Spec.Network.Isolation = "strict"
 		Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
 
 		Eventually(func() bool {
 			ns := &corev1.Namespace{}
-			return k8sClient.Get(ctx, types.NamespacedName{Name: "team-integration"}, ns) == nil
+			return k8sClient.Get(ctx, types.NamespacedName{Name: tenant_name}, ns) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
 
 		Eventually(func() bool {
 			pvc := &corev1.PersistentVolumeClaim{}
-			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-storage", Namespace: "team-integration"}, pvc) == nil
+			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-storage", Namespace: tenant_name}, pvc) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
 
 		Eventually(func() bool {
 			pol := &networkingv1.NetworkPolicy{}
-			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-isolation", Namespace: "team-integration"}, pol) == nil
+			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-isolation", Namespace: tenant_name}, pol) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
 	})
 })

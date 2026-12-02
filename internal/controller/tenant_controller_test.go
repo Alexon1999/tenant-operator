@@ -16,6 +16,11 @@ import (
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 )
 
+const (
+	testTenantName  = "team-a"
+	testStorageSize = "100Gi"
+)
+
 func testScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
 	_ = platformv1.AddToScheme(s)
@@ -24,12 +29,13 @@ func testScheme() *runtime.Scheme {
 	return s
 }
 
-func buildTenant(name, size, isolation string) *platformv1.Tenant {
+func buildTenant() *platformv1.Tenant {
 	tenant := &platformv1.Tenant{}
-	tenant.Name = name
-	tenant.Spec.Size = size
-	tenant.Spec.Storage.Size = "100Gi"
-	tenant.Spec.Network.Isolation = isolation
+	tenant.Name = testTenantName
+	tenant.Spec.Size = "medium"
+	tenant_storage_size := testStorageSize
+	tenant.Spec.Storage.Size = tenant_storage_size
+	tenant.Spec.Network.Isolation = "strict"
 	return tenant
 }
 
@@ -44,19 +50,19 @@ func TestReconcile_CreatesNamespace(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme()).
 		WithStatusSubresource(&platformv1.Tenant{}).
-		WithObjects(buildTenant("team-a", "medium", "strict")).
+		WithObjects(buildTenant()).
 		Build()
 
 	r := makeReconciler(c)
 	_, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "team-a"},
+		NamespacedName: types.NamespacedName{Name: testTenantName},
 	})
 	if err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 
 	ns := &corev1.Namespace{}
-	if err := c.Get(context.Background(), types.NamespacedName{Name: "team-a"}, ns); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Name: testTenantName}, ns); err != nil {
 		t.Fatalf("namespace not created: %v", err)
 	}
 	if len(ns.OwnerReferences) != 1 {
@@ -71,23 +77,23 @@ func TestReconcile_CreatesPVC(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme()).
 		WithStatusSubresource(&platformv1.Tenant{}).
-		WithObjects(buildTenant("team-a", "medium", "strict")).
+		WithObjects(buildTenant()).
 		Build()
 	r := makeReconciler(c)
 
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "team-a"},
+		NamespacedName: types.NamespacedName{Name: testTenantName},
 	}); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{}
 	err := c.Get(context.Background(),
-		types.NamespacedName{Name: "tenant-storage", Namespace: "team-a"}, pvc)
+		types.NamespacedName{Name: "tenant-storage", Namespace: testTenantName}, pvc)
 	if err != nil {
 		t.Fatalf("pvc not created: %v", err)
 	}
-	if got := pvc.Spec.Resources.Requests.Storage().String(); got != "100Gi" {
+	if got := pvc.Spec.Resources.Requests.Storage().String(); got != testStorageSize {
 		t.Fatalf("pvc size = %v, want 100Gi", got)
 	}
 }
@@ -96,18 +102,18 @@ func TestReconcile_CreatesNetworkPolicy(t *testing.T) {
 	c := fake.NewClientBuilder().
 		WithScheme(testScheme()).
 		WithStatusSubresource(&platformv1.Tenant{}).
-		WithObjects(buildTenant("team-a", "medium", "strict")).
+		WithObjects(buildTenant()).
 		Build()
 	r := makeReconciler(c)
 
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "team-a"},
+		NamespacedName: types.NamespacedName{Name: testTenantName},
 	}); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 	pol := &networkingv1.NetworkPolicy{}
 	err := c.Get(context.Background(),
-		types.NamespacedName{Name: "tenant-isolation", Namespace: "team-a"}, pol)
+		types.NamespacedName{Name: "tenant-isolation", Namespace: testTenantName}, pol)
 	if err != nil {
 		t.Fatalf("networkpolicy not created: %v", err)
 	}
@@ -129,12 +135,12 @@ func TestReconcile_APIFailureReturnsError(t *testing.T) {
 	base := fake.NewClientBuilder().
 		WithScheme(testScheme()).
 		WithStatusSubresource(&platformv1.Tenant{}).
-		WithObjects(buildTenant("team-a", "medium", "strict")).
+		WithObjects(buildTenant()).
 		Build()
 
 	r := makeReconciler(&failingClient{base})
 	_, err := r.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "team-a"},
+		NamespacedName: types.NamespacedName{Name: testTenantName},
 	})
 	if err == nil {
 		t.Fatal("Reconcile() = nil, want error (retry)")

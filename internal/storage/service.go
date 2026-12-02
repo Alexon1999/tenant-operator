@@ -32,7 +32,7 @@ func (s *Service) EnsurePVC(
 	tenant *platformv1.Tenant,
 	pvcName string,
 ) (*corev1.PersistentVolumeClaim, bool, error) {
-	log := log.FromContext(ctx)
+	logger := log.FromContext(ctx)
 
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
@@ -54,7 +54,7 @@ func (s *Service) EnsurePVC(
 	existing := &corev1.PersistentVolumeClaim{}
 	err := s.client.Get(ctx, client.ObjectKeyFromObject(pvc), existing)
 	if err == nil {
-		log.Info("PVC already exists", "pvc", existing.Name, "namespace", existing.Namespace)
+		logger.Info("PVC already exists", "pvc", existing.Name, "namespace", existing.Namespace)
 		return existing, existing.Status.Phase == corev1.ClaimBound, nil
 	}
 	if !apierrors.IsNotFound(err) {
@@ -63,12 +63,12 @@ func (s *Service) EnsurePVC(
 
 	if err := s.client.Create(ctx, pvc); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			log.Info("PVC created concurrently", "pvc", pvc.Name)
+			logger.Info("PVC created concurrently", "pvc", pvc.Name)
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("failed to create PVC: %w", err)
 	}
 
-	log.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", tenant.Spec.Storage.Size)
+	logger.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", tenant.Spec.Storage.Size)
 	return nil, false, nil
 }

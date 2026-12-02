@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/metrics"
 	"platform.capgemini.com/tenant-operator/internal/network"
 	"platform.capgemini.com/tenant-operator/internal/storage"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -59,6 +60,20 @@ type TenantReconciler struct {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
 func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	metrics.TenantReconciliations.WithLabelValues(req.Name).Inc()
+	start := time.Now()
+	defer func() {
+		metrics.TenantProvisioningDuration.Observe(time.Since(start).Seconds())
+	}()
+
+	res, err := r.reconcile(ctx, req)
+	if err != nil {
+		metrics.TenantReconciliationErrors.WithLabelValues(req.Name).Inc()
+	}
+	return res, err
+}
+
+func (r *TenantReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	log.Info("Reconciling tenant", "name", req.Name)
 
@@ -142,7 +157,7 @@ func (r *TenantReconciler) ensureNamespace(ctx context.Context, tenant *platform
 		return false, err
 	}
 
-	err := r.Client.Get(ctx, client.ObjectKeyFromObject(ns), ns)
+	err := r.Get(ctx, client.ObjectKeyFromObject(ns), ns)
 	if err == nil {
 		log.Info("Namespace already exists", "namespace", ns.Name)
 		return false, nil
@@ -151,7 +166,7 @@ func (r *TenantReconciler) ensureNamespace(ctx context.Context, tenant *platform
 		return false, err
 	}
 
-	if err := r.Client.Create(ctx, ns); err != nil {
+	if err := r.Create(ctx, ns); err != nil {
 		if k8serrors.IsAlreadyExists(err) {
 			log.Info("Namespace created concurrently", "namespace", ns.Name)
 			return false, nil
@@ -185,7 +200,7 @@ func (r *TenantReconciler) ensureQuota(ctx context.Context, tenant *platformv1.T
 		return false, err
 	}
 
-	err := r.Client.Get(ctx, client.ObjectKeyFromObject(quota), quota)
+	err := r.Get(ctx, client.ObjectKeyFromObject(quota), quota)
 	if err == nil {
 		log.Info("Resource quota already exists", "namespace", quota.Namespace)
 		return false, nil
@@ -194,7 +209,7 @@ func (r *TenantReconciler) ensureQuota(ctx context.Context, tenant *platformv1.T
 		return false, err
 	}
 
-	if err := r.Client.Create(ctx, quota); err != nil {
+	if err := r.Create(ctx, quota); err != nil {
 		if k8serrors.IsAlreadyExists(err) {
 			log.Info("Resource quota created concurrently", "namespace", quota.Namespace)
 			return false, nil

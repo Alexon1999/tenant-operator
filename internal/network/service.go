@@ -33,10 +33,10 @@ func (s *Service) EnsureNetworkPolicy(
 	tenant *platformv1.Tenant,
 	ns string,
 ) (created bool, err error) {
-	log := log.FromContext(ctx)
+	logger := log.FromContext(ctx)
 
 	if tenant.Spec.Network.Isolation != "strict" {
-		log.Info("Isolation is open, no NetworkPolicy", "tenant", tenant.Name)
+		logger.Info("Isolation is open, no NetworkPolicy", "tenant", tenant.Name)
 		return false, nil
 	}
 
@@ -80,7 +80,7 @@ func (s *Service) EnsureNetworkPolicy(
 	// Get → Create with Ensure pattern
 	err = s.client.Get(ctx, client.ObjectKeyFromObject(pol), &networkingv1.NetworkPolicy{})
 	if err == nil {
-		log.Info("NetworkPolicy already exists", "namespace", ns)
+		logger.Info("NetworkPolicy already exists", "namespace", ns)
 		return false, nil
 	}
 	if !apierrors.IsNotFound(err) {
@@ -93,6 +93,6 @@ func (s *Service) EnsureNetworkPolicy(
 		}
 		return false, fmt.Errorf("failed to create NetworkPolicy: %w", err)
 	}
-	log.Info("Ensured NetworkPolicy", "namespace", ns)
+	logger.Info("Ensured NetworkPolicy", "namespace", ns)
 	return true, nil
 }

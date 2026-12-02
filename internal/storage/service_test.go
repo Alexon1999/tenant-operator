@@ -13,11 +13,16 @@ import (
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 )
 
+const (
+	testTenantName  = "team-a"
+	testStorageSize = "100Gi"
+)
+
 // go test ./internal/storage/...
 func TestService_EnsurePVC_CreatesWithSize(t *testing.T) {
 	tenant := &platformv1.Tenant{}
-	tenant.Name = "team-a"
-	tenant.Spec.Storage.Size = "100Gi"
+	tenant.Name = testTenantName
+	tenant.Spec.Storage.Size = testStorageSize
 
 	svc := NewService(fake.NewClientBuilder().Build())
 
@@ -28,25 +33,25 @@ func TestService_EnsurePVC_CreatesWithSize(t *testing.T) {
 	if bound != false {
 		t.Fatalf("bound = %v, want false (fake client)", bound)
 	}
-	if pvc != nil && pvc.Spec.Resources.Requests.Storage().String() != "100Gi" {
+	if pvc != nil && pvc.Spec.Resources.Requests.Storage().String() != testStorageSize {
 		t.Fatalf("storage request = %v, want 100Gi", pvc.Spec.Resources.Requests.Storage())
 	}
 
 	got := &corev1.PersistentVolumeClaim{}
 	err = svc.client.Get(context.Background(),
-		types.NamespacedName{Name: "tenant-storage", Namespace: "team-a"}, got)
+		types.NamespacedName{Name: "tenant-storage", Namespace: testTenantName}, got)
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if size := got.Spec.Resources.Requests.Storage().String(); size != "100Gi" {
+	if size := got.Spec.Resources.Requests.Storage().String(); size != testStorageSize {
 		t.Fatalf("size = %v, want 100Gi", size)
 	}
 }
 
 func TestService_EnsurePVC_DoesNotRecreate(t *testing.T) {
 	tenant := &platformv1.Tenant{}
-	tenant.Name = "team-a"
-	tenant.Spec.Storage.Size = "100Gi"
+	tenant.Name = testTenantName
+	tenant.Spec.Storage.Size = testStorageSize
 
 	svc := NewService(fake.NewClientBuilder().Build())
 
@@ -58,7 +63,7 @@ func TestService_EnsurePVC_DoesNotRecreate(t *testing.T) {
 	}
 
 	pvcs := &corev1.PersistentVolumeClaimList{}
-	if err := svc.client.List(context.Background(), pvcs, client.InNamespace("team-a")); err != nil {
+	if err := svc.client.List(context.Background(), pvcs, client.InNamespace(testTenantName)); err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
 	if len(pvcs.Items) != 1 {
