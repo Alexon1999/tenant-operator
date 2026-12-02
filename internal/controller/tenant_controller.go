@@ -21,6 +21,10 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -40,6 +44,27 @@ import (
 type TenantReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// Tracer est injecté depuis main.go ; si nil, on utilise le provider global (no-op par défaut).
+	Tracer trace.Tracer
+}
+
+func (r *TenantReconciler) tracer() trace.Tracer {
+	if r.Tracer != nil {
+		return r.Tracer
+	}
+	return otel.Tracer("tenant-operator")
+}
+
+// step exécute fn dans un span enfant nommé name, y enregistre l'erreur éventuelle, puis le termine.
+func (r *TenantReconciler) step(ctx context.Context, name string, fn func(ctx context.Context) error) error {
+	ctx, span := r.tracer().Start(ctx, name)
+	defer span.End()
+	if err := fn(ctx); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+	return nil
 }
 
 // +kubebuilder:rbac:groups=platform.capgemini.com,resources=tenants,verbs=get;list;watch;create;update;patch;delete
@@ -60,6 +85,10 @@ type TenantReconciler struct {
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
 func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	ctx, span := r.tracer().Start(ctx, "reconcile.tenant")
+	span.SetAttributes(attribute.String("tenant", req.Name))
+	defer span.End()
+
 	metrics.TenantReconciliations.WithLabelValues(req.Name).Inc()
 	start := time.Now()
 	defer func() {
@@ -69,6 +98,8 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	res, err := r.reconcile(ctx, req)
 	if err != nil {
 		metrics.TenantReconciliationErrors.WithLabelValues(req.Name).Inc()
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 	}
 	return res, err
 }
@@ -81,7 +112,9 @@ func (r *TenantReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// Récupérer le Tenant, créer le Namespace/Quota (J3 après-midi)
 
 	tenant := &platformv1.Tenant{}
-	if err := r.Get(ctx, req.NamespacedName, tenant); err != nil {
+	if err := r.step(ctx, "GetTenant", func(ctx context.Context) error {
+		return r.Get(ctx, req.NamespacedName, tenant)
+	}); err != nil {
 		if k8serrors.IsNotFound(err) {
 			log.Info("Tenant resource not found. Ignoring since object must be deleted.")
 			return ctrl.Result{}, nil
@@ -89,24 +122,36 @@ func (r *TenantReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, fmt.Errorf("failed to get tenant: %w", err)
 	}
 
-	if _, err := r.ensureNamespace(ctx, tenant); err != nil {
+	if err := r.step(ctx, "EnsureNamespace", func(ctx context.Context) error {
+		_, err := r.ensureNamespace(ctx, tenant)
+		return err
+	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure namespace :%w", err)
 	}
-	if _, err := r.ensureQuota(ctx, tenant); err != nil {
+	if err := r.step(ctx, "EnsureResourceQuota", func(ctx context.Context) error {
+		_, err := r.ensureQuota(ctx, tenant)
+		return err
+	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure quota :%w", err)
 	}
 
 	// ensure Network
 	networkSvc := network.NewService(r.Client)
-	if _, err := networkSvc.EnsureNetworkPolicy(ctx, tenant, tenant.Name); err != nil {
+	if err := r.step(ctx, "EnsureNetworkPolicy", func(ctx context.Context) error {
+		_, err := networkSvc.EnsureNetworkPolicy(ctx, tenant, tenant.Name)
+		return err
+	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure NetworkPolicy: %w", err)
 	}
 
 	// ensure storage
 	storageSvc := storage.NewService(r.Client)
 	// dans Reconcile, après ensureQuota :
-	_, bound, err := storageSvc.EnsurePVC(ctx, tenant, "tenant-storage")
-	if err != nil {
+	var bound bool
+	if err := r.step(ctx, "EnsurePVC", func(ctx context.Context) (err error) {
+		_, bound, err = storageSvc.EnsurePVC(ctx, tenant, "tenant-storage")
+		return err
+	}); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to ensure PVC: %w", err)
 	}
 

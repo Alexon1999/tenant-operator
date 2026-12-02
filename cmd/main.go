@@ -17,9 +17,15 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -50,6 +56,24 @@ func init() {
 
 	utilruntime.Must(platformv1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
+}
+
+// setupTracing installe le TracerProvider global. Sans OTEL_EXPORTER_OTLP_ENDPOINT
+// (ou _TRACES_ENDPOINT), aucun exporteur n'est branché : les spans ne sont pas
+// exportés (no-op). Sinon, ils sont envoyés en OTLP/gRPC (ex. Jaeger >= 1.35).
+// Récupérer un tracer : otel.Tracer("tenant-operator").
+func setupTracing(ctx context.Context) (shutdown func(context.Context) error, err error) {
+	var opts []sdktrace.TracerProviderOption
+	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
+		exp, expErr := otlptracegrpc.New(ctx)
+		if expErr != nil {
+			return nil, expErr
+		}
+		opts = append(opts, sdktrace.WithBatcher(exp))
+	}
+	tp := sdktrace.NewTracerProvider(opts...)
+	otel.SetTracerProvider(tp)
+	return tp.Shutdown, nil
 }
 
 // nolint:gocyclo
@@ -89,6 +113,12 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	shutdownTracing, err := setupTracing(context.Background())
+	if err != nil {
+		setupLog.Error(err, "unable to set up tracing")
+		os.Exit(1)
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -185,6 +215,7 @@ func main() {
 	if err := (&controller.TenantReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
+		Tracer: otel.Tracer("tenant-operator"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "tenant")
 		os.Exit(1)
@@ -201,7 +232,13 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+	startErr := mgr.Start(ctrl.SetupSignalHandler())
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := shutdownTracing(flushCtx); err != nil {
+		setupLog.Error(err, "failed to flush traces")
+	}
+	if err := startErr; err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
