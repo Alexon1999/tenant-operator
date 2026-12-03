@@ -90,6 +90,35 @@ func TestResourcePolicy_QuotaFor(t *testing.T) {
 	})
 }
 
+func TestCostPolicy(t *testing.T) {
+	withLabel := func(size, code string) *platformv1.Tenant {
+		tn := tenant(size, "10Gi", "strict")
+		if code != "" {
+			tn.Labels = map[string]string{CostCodeLabel: code}
+		}
+		return tn
+	}
+	tests := []struct {
+		name    string
+		tenant  *platformv1.Tenant
+		wantErr bool
+	}{
+		{"large sans cost-code REJECT", withLabel("large", ""), true},
+		{"large avec cost-code vide REJECT", withLabel("large", "  "), true},
+		{"large avec cost-code OK", withLabel("large", "CC-1234"), false},
+		{"medium sans cost-code OK", withLabel("medium", ""), false},
+		{"small sans cost-code OK", withLabel("small", ""), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CostPolicy{}.Validate(context.Background(), tc.tenant)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestPolicyEngine_ShortCircuit(t *testing.T) {
 	e := NewPolicyEngine(DefaultConfig())
 	if err := e.Validate(context.Background(), tenant("medium", "100Gi", "strict")); err != nil {
@@ -97,5 +126,9 @@ func TestPolicyEngine_ShortCircuit(t *testing.T) {
 	}
 	if err := e.Validate(context.Background(), tenant("small", "300Gi", "strict")); err == nil {
 		t.Fatal("small + 300Gi doit être refusé")
+	}
+	// CostPolicy est bien dans l'engine : large valide par ailleurs, mais sans cost-code.
+	if err := e.Validate(context.Background(), tenant("large", "10Gi", "strict")); err == nil {
+		t.Fatal("large sans cost-code doit être refusé par l'engine")
 	}
 }

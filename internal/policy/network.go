@@ -18,8 +18,8 @@ func (p NetworkPolicy) Validate(ctx context.Context, tenant *platformv1.Tenant) 
 	}
 
 	// Règle d'exemple : "open" interdit pour large.
-	if tenant.Spec.Network.Isolation == "open" && tenant.Spec.Size == "large" {
-		return fmt.Errorf("isolation %q forbidden for profile %q", "open", "large")
+	if tenant.Spec.Network.Isolation == "open" && tenant.Spec.Size == SizeLarge {
+		return fmt.Errorf("isolation %q forbidden for profile %q", "open", SizeLarge)
 	}
 
 	return nil

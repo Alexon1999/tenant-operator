@@ -30,13 +30,14 @@ type PolicyEngine struct {
 	policies []Policy
 }
 
-// NewPolicyEngine assemble les 3 policies à partir d'une config.
+// NewPolicyEngine assemble les policies à partir d'une config.
 func NewPolicyEngine(cfg Config) *PolicyEngine {
 	return &PolicyEngine{
 		policies: []Policy{
 			StoragePolicy{MaxStorageForProfile: cfg.MaxStorageForProfile},
 			NetworkPolicy{},
 			ResourcePolicy{Profiles: cfg.Profiles},
+			CostPolicy{},
 		},
 	}
 }
@@ -50,12 +51,15 @@ func (e *PolicyEngine) Validate(ctx context.Context, tenant *platformv1.Tenant) 
 	return nil
 }
 
+// SizeLarge est le profil le plus coûteux.
+const SizeLarge = "large"
+
 // DefaultProfiles est la source de vérité des profils par taille (small|medium|large).
 func DefaultProfiles() map[string]ResourceProfile {
 	return map[string]ResourceProfile{
-		"small":  {CPU: "1", Memory: "4Gi", MaxStorage: "100Gi"},
-		"medium": {CPU: "2", Memory: "8Gi", MaxStorage: "500Gi"},
-		"large":  {CPU: "4", Memory: "16Gi", MaxStorage: "1Ti"},
+		"small":   {CPU: "1", Memory: "4Gi", MaxStorage: "100Gi"},
+		"medium":  {CPU: "2", Memory: "8Gi", MaxStorage: "500Gi"},
+		SizeLarge: {CPU: "4", Memory: "16Gi", MaxStorage: "1Ti"},
 	}
 }
 
