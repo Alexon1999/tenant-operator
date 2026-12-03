@@ -103,3 +103,10 @@ func (s *Service) EnsureNetworkPolicy(
 	logger.Info("Ensured NetworkPolicy", "namespace", ns)
 	return true, nil
 }
+
+// Provision est la façade utilisée par le ProvisioningEngine autour d'EnsureNetworkPolicy
+// (la NetworkPolicy vit dans le namespace du tenant).
+func (s *Service) Provision(ctx context.Context, tenant *platformv1.Tenant, prof *profile.Profile) error {
+	_, err := s.EnsureNetworkPolicy(ctx, tenant, prof, tenant.Name)
+	return err
+}

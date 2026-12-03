@@ -32,7 +32,11 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/namespace"
+	"platform.capgemini.com/tenant-operator/internal/network"
+	"platform.capgemini.com/tenant-operator/internal/platform"
 	"platform.capgemini.com/tenant-operator/internal/policy"
+	"platform.capgemini.com/tenant-operator/internal/storage"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -96,10 +100,12 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	policyCfg := policy.ConfigFromProfiles()
 	Expect((&TenantReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		Policy:         *policy.NewPolicyEngine(policyCfg),
-		ResourcePolicy: policy.ResourcePolicy{},
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Engine: platform.NewProvisioningEngine(
+			namespace.NewService(mgr.GetClient(), mgr.GetScheme(), policy.ResourcePolicy{}),
+			storage.NewService(mgr.GetClient()), network.NewService(mgr.GetClient()),
+			*policy.NewPolicyEngine(policyCfg)),
 	}).SetupWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()

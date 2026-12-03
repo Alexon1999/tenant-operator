@@ -13,8 +13,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/platform"
 	"platform.capgemini.com/tenant-operator/internal/profile"
 )
+
+// PVCName est le nom du PVC provisionné pour chaque tenant.
+const PVCName = "tenant-storage"
 
 // Service provisionne un PersistentVolumeClaim pour un tenant.
 type Service struct {
@@ -95,4 +99,17 @@ func (s *Service) EnsurePVC(
 
 	logger.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", size.String())
 	return nil, false, nil
+}
+
+// Provision est la façade utilisée par le ProvisioningEngine autour d'EnsurePVC.
+// Un PVC pas encore Bound est remonté via platform.ErrPending (phase Provisioning, pas un échec).
+func (s *Service) Provision(ctx context.Context, tenant *platformv1.Tenant, prof *profile.Profile) error {
+	_, bound, err := s.EnsurePVC(ctx, tenant, prof, PVCName)
+	if err != nil {
+		return err
+	}
+	if !bound {
+		return fmt.Errorf("%w: waiting for PVC binding", platform.ErrPending)
+	}
+	return nil
 }

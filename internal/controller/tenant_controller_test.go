@@ -15,7 +15,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/namespace"
+	"platform.capgemini.com/tenant-operator/internal/network"
+	"platform.capgemini.com/tenant-operator/internal/platform"
 	"platform.capgemini.com/tenant-operator/internal/policy"
+	"platform.capgemini.com/tenant-operator/internal/storage"
 )
 
 const (
@@ -47,10 +51,10 @@ func buildTenant() *platformv1.Tenant {
 
 func makeReconciler(c client.Client) *TenantReconciler {
 	return &TenantReconciler{
-		Client:         c,
-		Scheme:         testScheme(),
-		Recorder:       events.NewFakeRecorder(10),
-		ResourcePolicy: policy.ResourcePolicy{},
+		Client:   c,
+		Scheme:   testScheme(),
+		Recorder: events.NewFakeRecorder(10),
+		Engine:   platform.NewProvisioningEngine(namespace.NewService(c, testScheme(), policy.ResourcePolicy{}), storage.NewService(c), network.NewService(c), *policy.NewPolicyEngine(policy.ConfigFromProfiles())),
 	}
 }
 
