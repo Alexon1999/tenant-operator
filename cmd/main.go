@@ -43,6 +43,7 @@ import (
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 	"platform.capgemini.com/tenant-operator/internal/controller"
+	webhookv1 "platform.capgemini.com/tenant-operator/internal/webhook/v1"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -151,7 +152,12 @@ func main() {
 		webhookServerOptions.KeyName = webhookCertKey
 	}
 
-	webhookServer := webhook.NewServer(webhookServerOptions)
+	// When webhooks are disabled (ENABLE_WEBHOOKS=false, e.g. `make run` locally), do not
+	// create the webhook server: it would require TLS certificates and fail at startup.
+	var webhookServer webhook.Server
+	if os.Getenv("ENABLE_WEBHOOKS") != "false" {
+		webhookServer = webhook.NewServer(webhookServerOptions)
+	}
 
 	// Metrics endpoint is enabled in 'config/default/kustomization.yaml'. The Metrics options configure the server.
 	// More info:
@@ -219,6 +225,13 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "tenant")
 		os.Exit(1)
+	}
+	// nolint:goconst
+	if os.Getenv("ENABLE_WEBHOOKS") != "false" {
+		if err := webhookv1.SetupTenantWebhookWithManager(mgr); err != nil {
+			setupLog.Error(err, "Failed to create webhook", "webhook", "Tenant")
+			os.Exit(1)
+		}
 	}
 	// +kubebuilder:scaffold:builder
 
