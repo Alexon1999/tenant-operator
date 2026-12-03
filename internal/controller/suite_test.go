@@ -94,12 +94,12 @@ var _ = BeforeSuite(func() {
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	policyCfg := policy.DefaultConfig()
+	policyCfg := policy.ConfigFromProfiles()
 	Expect((&TenantReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
 		Policy:         *policy.NewPolicyEngine(policyCfg),
-		ResourcePolicy: policy.ResourcePolicy{Profiles: policyCfg.Profiles},
+		ResourcePolicy: policy.ResourcePolicy{},
 	}).SetupWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
@@ -142,7 +142,7 @@ var _ = Describe("Reconciliation complète (envtest)", func() {
 		tenant := &platformv1.Tenant{}
 		tenant_name := "team-integration"
 		tenant.Name = tenant_name
-		tenant.Spec.Size = "medium"
+		tenant.Spec.Size = testSizeMedium
 		tenant_storage_size := testStorageSize
 		tenant.Spec.Storage.Size = tenant_storage_size
 		tenant.Spec.Network.Isolation = testIsolation
@@ -160,7 +160,7 @@ var _ = Describe("Reconciliation complète (envtest)", func() {
 
 		Eventually(func() bool {
 			pol := &networkingv1.NetworkPolicy{}
-			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-isolation", Namespace: tenant_name}, pol) == nil
+			return k8sClient.Get(ctx, types.NamespacedName{Name: testPolicyName, Namespace: tenant_name}, pol) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
 	})
 
@@ -184,5 +184,72 @@ var _ = Describe("Reconciliation complète (envtest)", func() {
 			pvc := &corev1.PersistentVolumeClaim{}
 			return k8sClient.Get(ctx, types.NamespacedName{Name: testPVCName, Namespace: tenant.Name}, pvc) == nil
 		}, 2*time.Second, 250*time.Millisecond).Should(BeFalse())
+	})
+
+	It("bascule medium → large : le quota est mis à jour en place (pas recréé)", func() {
+		name := "team-switch"
+		tenant := &platformv1.Tenant{}
+		tenant.Name = name
+		tenant.Spec.Size = testSizeMedium
+		tenant.Spec.Storage.Size = "500Gi"
+		tenant.Spec.Network.Isolation = testIsolation
+		Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+
+		quotaKey := types.NamespacedName{Name: "tenant-quota", Namespace: name}
+		hard := func(res corev1.ResourceName) func() string {
+			return func() string {
+				q := &corev1.ResourceQuota{}
+				if err := k8sClient.Get(ctx, quotaKey, q); err != nil {
+					return ""
+				}
+				v := q.Spec.Hard[res]
+				return v.String()
+			}
+		}
+
+		By("medium : quota cpu 8 / mem 32Gi / storage 500Gi, PVC 500Gi, NetworkPolicy strict")
+		Eventually(hard(corev1.ResourceRequestsCPU), 10*time.Second, 250*time.Millisecond).Should(Equal("8"))
+		Expect(hard(corev1.ResourceRequestsMemory)()).To(Equal("32Gi"))
+		Expect(hard(corev1.ResourceRequestsStorage)()).To(Equal("500Gi"))
+		Eventually(func() string {
+			pvc := &corev1.PersistentVolumeClaim{}
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: testPVCName, Namespace: name}, pvc); err != nil {
+				return ""
+			}
+			return pvc.Spec.Resources.Requests.Storage().String()
+		}, 10*time.Second, 250*time.Millisecond).Should(Equal("500Gi"))
+		Eventually(func() error {
+			return k8sClient.Get(ctx, types.NamespacedName{Name: testPolicyName, Namespace: name},
+				&networkingv1.NetworkPolicy{})
+		}, 10*time.Second, 250*time.Millisecond).Should(Succeed())
+
+		before := &corev1.ResourceQuota{}
+		Expect(k8sClient.Get(ctx, quotaKey, before)).To(Succeed())
+
+		By("bascule en large (cost-code requis par la policy)")
+		Eventually(func() error {
+			t := &platformv1.Tenant{}
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, t); err != nil {
+				return err
+			}
+			t.Spec.Size = "large"
+			t.Labels = map[string]string{policy.CostCodeLabel: "CC-1234"}
+			return k8sClient.Update(ctx, t)
+		}, 10*time.Second, 250*time.Millisecond).Should(Succeed())
+
+		Eventually(hard(corev1.ResourceRequestsCPU), 10*time.Second, 250*time.Millisecond).Should(Equal("32"))
+		Expect(hard(corev1.ResourceRequestsMemory)()).To(Equal("128Gi"))
+		Expect(hard(corev1.ResourceRequestsStorage)()).To(Equal("1Ti"))
+
+		By("updater ≠ recréer : même objet (UID), un seul quota dans le namespace")
+		after := &corev1.ResourceQuota{}
+		Expect(k8sClient.Get(ctx, quotaKey, after)).To(Succeed())
+		Expect(after.UID).To(Equal(before.UID))
+		quotas := &corev1.ResourceQuotaList{}
+		Expect(k8sClient.List(ctx, quotas, client.InNamespace(name))).To(Succeed())
+		Expect(quotas.Items).To(HaveLen(1))
+
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: testPolicyName, Namespace: name},
+			&networkingv1.NetworkPolicy{})).To(Succeed())
 	})
 })

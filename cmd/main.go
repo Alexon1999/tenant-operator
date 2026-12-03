@@ -219,13 +219,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	policyCfg := policy.DefaultConfig()
+	policyCfg := policy.ConfigFromProfiles()
 	if err := (&controller.TenantReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
 		Tracer:         otel.Tracer("tenant-operator"),
 		Policy:         *policy.NewPolicyEngine(policyCfg),
-		ResourcePolicy: policy.ResourcePolicy{Profiles: policyCfg.Profiles},
+		ResourcePolicy: policy.ResourcePolicy{},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "tenant")
 		os.Exit(1)

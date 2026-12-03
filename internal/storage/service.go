@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/profile"
 )
 
 // Service provisionne un PersistentVolumeClaim pour un tenant.
@@ -26,13 +27,27 @@ func NewService(c client.Client) *Service {
 }
 
 // EnsurePVC applique le pattern Ensure au PVC du tenant.
+// La taille demandée est plafonnée à prof.StorageMax (min(demande, plafond)) : le profil pilote le PVC
+// même si la policy a déjà validé la demande. Un PVC déjà créé dont la taille est inférieure est étendu
+// (update, jamais recréé) ; il n'est jamais réduit.
 // Il retourne le PVC, l'état bound (= status.phase == Bound) et l'erreur.
 func (s *Service) EnsurePVC(
 	ctx context.Context,
 	tenant *platformv1.Tenant,
+	prof *profile.Profile,
 	pvcName string,
 ) (*corev1.PersistentVolumeClaim, bool, error) {
 	logger := log.FromContext(ctx)
+
+	size, err := resource.ParseQuantity(tenant.Spec.Storage.Size)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid storage size %q: %w", tenant.Spec.Storage.Size, err)
+	}
+	if size.Cmp(prof.StorageMax) > 0 {
+		logger.Info("Storage request capped to profile maximum",
+			"requested", size.String(), "max", prof.StorageMax.String(), "profile", prof.Name)
+		size = prof.StorageMax.DeepCopy()
+	}
 
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
@@ -44,17 +59,26 @@ func (s *Service) EnsurePVC(
 				corev1.ReadWriteOnce,
 			},
 			Resources: corev1.VolumeResourceRequirements{
-				Requests: corev1.ResourceList{
-					corev1.ResourceStorage: resource.MustParse(tenant.Spec.Storage.Size),
-				},
+				Requests: corev1.ResourceList{corev1.ResourceStorage: size},
 			},
 		},
 	}
 
 	existing := &corev1.PersistentVolumeClaim{}
-	err := s.client.Get(ctx, client.ObjectKeyFromObject(pvc), existing)
+	err = s.client.Get(ctx, client.ObjectKeyFromObject(pvc), existing)
 	if err == nil {
-		logger.Info("PVC already exists", "pvc", existing.Name, "namespace", existing.Namespace)
+		if existing.Spec.Resources.Requests.Storage().Cmp(size) < 0 {
+			if existing.Spec.Resources.Requests == nil {
+				existing.Spec.Resources.Requests = corev1.ResourceList{}
+			}
+			existing.Spec.Resources.Requests[corev1.ResourceStorage] = size
+			if err := s.client.Update(ctx, existing); err != nil {
+				return nil, false, fmt.Errorf("failed to expand PVC: %w", err)
+			}
+			logger.Info("Expanded PVC", "pvc", existing.Name, "size", size.String())
+		} else {
+			logger.Info("PVC already exists", "pvc", existing.Name, "namespace", existing.Namespace)
+		}
 		return existing, existing.Status.Phase == corev1.ClaimBound, nil
 	}
 	if !apierrors.IsNotFound(err) {
@@ -69,6 +93,6 @@ func (s *Service) EnsurePVC(
 		return nil, false, fmt.Errorf("failed to create PVC: %w", err)
 	}
 
-	logger.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", tenant.Spec.Storage.Size)
+	logger.Info("Ensured PVC", "pvc", pvc.Name, "namespace", pvc.Namespace, "size", size.String())
 	return nil, false, nil
 }

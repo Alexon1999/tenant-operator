@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/profile"
 )
 
 // Service applique les NetworkPolicies des tenants.
@@ -27,15 +28,21 @@ func NewService(c client.Client) *Service {
 }
 
 // EnsureNetworkPolicy applique l'isolation du tenant.
+// L'isolation demandée par le tenant fait foi ; à défaut, le profil fournit la valeur par défaut.
 // strict → crée la policy ; open → ne crée rien.
 func (s *Service) EnsureNetworkPolicy(
 	ctx context.Context,
 	tenant *platformv1.Tenant,
+	prof *profile.Profile,
 	ns string,
 ) (created bool, err error) {
 	logger := log.FromContext(ctx)
 
-	if tenant.Spec.Network.Isolation != "strict" {
+	isolation := tenant.Spec.Network.Isolation
+	if isolation == "" {
+		isolation = prof.Isolation
+	}
+	if isolation != "strict" {
 		logger.Info("Isolation is open, no NetworkPolicy", "tenant", tenant.Name)
 		return false, nil
 	}

@@ -23,6 +23,8 @@ const (
 	testStorageSize = "100Gi"
 	testIsolation   = "strict"
 	testPVCName     = "tenant-storage"
+	testSizeMedium  = "medium"
+	testPolicyName  = "tenant-isolation"
 )
 
 func testScheme() *runtime.Scheme {
@@ -36,7 +38,7 @@ func testScheme() *runtime.Scheme {
 func buildTenant() *platformv1.Tenant {
 	tenant := &platformv1.Tenant{}
 	tenant.Name = testTenantName
-	tenant.Spec.Size = "medium"
+	tenant.Spec.Size = testSizeMedium
 	tenant_storage_size := testStorageSize
 	tenant.Spec.Storage.Size = tenant_storage_size
 	tenant.Spec.Network.Isolation = testIsolation
@@ -48,7 +50,7 @@ func makeReconciler(c client.Client) *TenantReconciler {
 		Client:         c,
 		Scheme:         testScheme(),
 		Recorder:       events.NewFakeRecorder(10),
-		ResourcePolicy: policy.ResourcePolicy{Profiles: policy.DefaultProfiles()},
+		ResourcePolicy: policy.ResourcePolicy{},
 	}
 }
 
@@ -119,7 +121,7 @@ func TestReconcile_CreatesNetworkPolicy(t *testing.T) {
 	}
 	pol := &networkingv1.NetworkPolicy{}
 	err := c.Get(context.Background(),
-		types.NamespacedName{Name: "tenant-isolation", Namespace: testTenantName}, pol)
+		types.NamespacedName{Name: testPolicyName, Namespace: testTenantName}, pol)
 	if err != nil {
 		t.Fatalf("networkpolicy not created: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/profile"
 )
 
 func tenant(size, storage, isolation string) *platformv1.Tenant {
@@ -19,7 +20,7 @@ func tenant(size, storage, isolation string) *platformv1.Tenant {
 }
 
 func TestStoragePolicy(t *testing.T) {
-	p := StoragePolicy{MaxStorageForProfile: DefaultConfig().MaxStorageForProfile}
+	p := StoragePolicy{MaxStorageForProfile: ConfigFromProfiles().MaxStorageForProfile}
 	tests := []struct {
 		name    string
 		tenant  *platformv1.Tenant
@@ -61,15 +62,11 @@ func TestNetworkPolicy(t *testing.T) {
 }
 
 func TestResourcePolicy_QuotaFor(t *testing.T) {
-	p := ResourcePolicy{Profiles: map[string]ResourceProfile{
-		"medium": {CPU: "8", Memory: "32Gi", MaxStorage: "500Gi"},
-	}}
+	p := ResourcePolicy{}
 
-	t.Run("medium → cpu 8, mem 32Gi", func(t *testing.T) {
-		spec, err := p.QuotaFor(tenant("medium", "10Gi", "strict"))
-		if err != nil {
-			t.Fatal(err)
-		}
+	t.Run("medium → cpu 8, mem 32Gi, storage 500Gi", func(t *testing.T) {
+		medium, _ := profile.Get("medium")
+		spec := p.QuotaFor(medium)
 		checks := map[corev1.ResourceName]string{
 			corev1.ResourceRequestsCPU:     "8",
 			corev1.ResourceRequestsMemory:  "32Gi",
@@ -83,8 +80,8 @@ func TestResourcePolicy_QuotaFor(t *testing.T) {
 		}
 	})
 
-	t.Run("profil inconnu → erreur", func(t *testing.T) {
-		if _, err := p.QuotaFor(tenant("huge", "10Gi", "strict")); err == nil {
+	t.Run("profil inconnu → Validate en erreur", func(t *testing.T) {
+		if err := p.Validate(context.Background(), tenant("huge", "10Gi", "strict")); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -120,7 +117,7 @@ func TestCostPolicy(t *testing.T) {
 }
 
 func TestPolicyEngine_ShortCircuit(t *testing.T) {
-	e := NewPolicyEngine(DefaultConfig())
+	e := NewPolicyEngine(ConfigFromProfiles())
 	if err := e.Validate(context.Background(), tenant("medium", "100Gi", "strict")); err != nil {
 		t.Fatalf("tenant valide refusé: %v", err)
 	}

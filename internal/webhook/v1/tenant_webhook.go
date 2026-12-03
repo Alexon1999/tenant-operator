@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/profile"
 )
 
 // nolint:unused
@@ -58,26 +59,25 @@ type TenantValidator struct {
 	// TODO(user): Add more fields as needed for validation
 }
 
-var (
-	validSizes      = []string{"small", "medium", "large"}
-	validIsolations = []string{"strict", "open"}
+var validIsolations = []string{"strict", "open"}
 
-	// Storage ceilings per size profile.
-	maxStorageBySize = map[string]resource.Quantity{
-		"small":  resource.MustParse("100Gi"),
-		"medium": resource.MustParse("500Gi"),
-		"large":  resource.MustParse("1Ti"),
+// validSizes lists the profile names from the single source of truth (internal/profile).
+func validSizes() []string {
+	names := make([]string, 0, len(profile.Profiles))
+	for _, p := range profile.Profiles {
+		names = append(names, p.Name)
 	}
-)
+	return names
+}
 
 // validateTenant checks every field of the Tenant spec and returns all errors found.
 func (v *TenantValidator) validateTenant(t *platformv1.Tenant) field.ErrorList {
 	var allErrs field.ErrorList
 	specPath := field.NewPath("spec")
 
-	sizeValid := slices.Contains(validSizes, t.Spec.Size)
+	prof, sizeValid := profile.Get(t.Spec.Size)
 	if !sizeValid {
-		allErrs = append(allErrs, field.NotSupported(specPath.Child("size"), t.Spec.Size, validSizes))
+		allErrs = append(allErrs, field.NotSupported(specPath.Child("size"), t.Spec.Size, validSizes()))
 	}
 
 	storagePath := specPath.Child("storage", "size")
@@ -89,7 +89,7 @@ func (v *TenantValidator) validateTenant(t *platformv1.Tenant) field.ErrorList {
 	} else if req.Sign() <= 0 {
 		allErrs = append(allErrs, field.Invalid(storagePath, t.Spec.Storage.Size, "must be greater than 0"))
 	} else if sizeValid {
-		if max := maxStorageBySize[t.Spec.Size]; req.Cmp(max) > 0 {
+		if max := prof.StorageMax; req.Cmp(max) > 0 {
 			allErrs = append(allErrs, field.Invalid(storagePath, t.Spec.Storage.Size,
 				fmt.Sprintf("storage %s exceeds maximum %s for profile %s",
 					t.Spec.Storage.Size, max.String(), t.Spec.Size)))
