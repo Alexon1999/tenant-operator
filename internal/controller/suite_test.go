@@ -32,6 +32,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/policy"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -93,7 +94,13 @@ var _ = BeforeSuite(func() {
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	Expect((&TenantReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr)).To(Succeed())
+	policyCfg := policy.DefaultConfig()
+	Expect((&TenantReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Policy:         *policy.NewPolicyEngine(policyCfg),
+		ResourcePolicy: policy.ResourcePolicy{Profiles: policyCfg.Profiles},
+	}).SetupWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
 		Expect(mgr.Start(ctx)).To(Succeed())
@@ -138,7 +145,7 @@ var _ = Describe("Reconciliation complète (envtest)", func() {
 		tenant.Spec.Size = "medium"
 		tenant_storage_size := testStorageSize
 		tenant.Spec.Storage.Size = tenant_storage_size
-		tenant.Spec.Network.Isolation = "strict"
+		tenant.Spec.Network.Isolation = testIsolation
 		Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
 
 		Eventually(func() bool {
@@ -148,12 +155,34 @@ var _ = Describe("Reconciliation complète (envtest)", func() {
 
 		Eventually(func() bool {
 			pvc := &corev1.PersistentVolumeClaim{}
-			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-storage", Namespace: tenant_name}, pvc) == nil
+			return k8sClient.Get(ctx, types.NamespacedName{Name: testPVCName, Namespace: tenant_name}, pvc) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
 
 		Eventually(func() bool {
 			pol := &networkingv1.NetworkPolicy{}
 			return k8sClient.Get(ctx, types.NamespacedName{Name: "tenant-isolation", Namespace: tenant_name}, pol) == nil
 		}, 10*time.Second, 250*time.Millisecond).Should(BeTrue())
+	})
+
+	It("passe en Failed et ne crée pas de PVC quand le storage dépasse le profil", func() {
+		tenant := &platformv1.Tenant{}
+		tenant.Name = "team-too-big"
+		tenant.Spec.Size = "small"
+		tenant.Spec.Storage.Size = "300Gi"
+		tenant.Spec.Network.Isolation = testIsolation
+		Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
+
+		Eventually(func() string {
+			got := &platformv1.Tenant{}
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: tenant.Name}, got); err != nil {
+				return ""
+			}
+			return got.Status.Phase
+		}, 10*time.Second, 250*time.Millisecond).Should(Equal("Failed"))
+
+		Consistently(func() bool {
+			pvc := &corev1.PersistentVolumeClaim{}
+			return k8sClient.Get(ctx, types.NamespacedName{Name: testPVCName, Namespace: tenant.Name}, pvc) == nil
+		}, 2*time.Second, 250*time.Millisecond).Should(BeFalse())
 	})
 })

@@ -28,12 +28,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 	"platform.capgemini.com/tenant-operator/internal/metrics"
 	"platform.capgemini.com/tenant-operator/internal/network"
+	"platform.capgemini.com/tenant-operator/internal/policy"
 	"platform.capgemini.com/tenant-operator/internal/storage"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -45,7 +46,11 @@ type TenantReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 	// Tracer est injecté depuis main.go ; si nil, on utilise le provider global (no-op par défaut).
-	Tracer trace.Tracer
+	Tracer   trace.Tracer
+	Recorder events.EventRecorder // k8s.io/client-go/tools/events
+	Policy   policy.PolicyEngine
+	// ResourcePolicy fournit le ResourceQuotaSpec du profil (size) du tenant.
+	ResourcePolicy policy.ResourcePolicy
 }
 
 func (r *TenantReconciler) tracer() trace.Tracer {
@@ -122,6 +127,17 @@ func (r *TenantReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, fmt.Errorf("failed to get tenant: %w", err)
 	}
 
+	if err := r.Policy.Validate(ctx, tenant); err != nil {
+		r.Recorder.Eventf(tenant, nil, corev1.EventTypeWarning, "PolicyViolation", "Validate", "%s", err.Error())
+		tenant.Status.Phase = "Failed"
+		tenant.Status.Ready = false
+		tenant.Status.Message = err.Error()
+		if uerr := r.Status().Update(ctx, tenant); uerr != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to update failed status: %w", uerr)
+		}
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+
 	if err := r.step(ctx, "EnsureNamespace", func(ctx context.Context) error {
 		_, err := r.ensureNamespace(ctx, tenant)
 		return err
@@ -178,6 +194,7 @@ func (r *TenantReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *TenantReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.Recorder = mgr.GetEventRecorder("tenant-controller")
 	return ctrl.NewControllerManagedBy(mgr).
 		// Uncomment the following line adding a pointer to an instance of the controlled resource as an argument
 		For(&platformv1.Tenant{}).
@@ -227,17 +244,16 @@ func (r *TenantReconciler) ensureQuota(ctx context.Context, tenant *platformv1.T
 	log := logf.FromContext(ctx)
 
 	log.Info("Ensuring resource quota for tenant", "name", tenant.Name)
+	quotaSpec, err := r.ResourcePolicy.QuotaFor(tenant)
+	if err != nil {
+		return false, fmt.Errorf("quota for tenant: %w", err)
+	}
 	quota := &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "tenant-quota",
 			Namespace: tenant.Name,
 		},
-		Spec: corev1.ResourceQuotaSpec{
-			Hard: corev1.ResourceList{
-				corev1.ResourceRequestsCPU:    resource.MustParse("2"),
-				corev1.ResourceRequestsMemory: resource.MustParse("8Gi"),
-			},
-		},
+		Spec: quotaSpec,
 	}
 
 	// TODO: Reconcile Error
@@ -245,7 +261,7 @@ func (r *TenantReconciler) ensureQuota(ctx context.Context, tenant *platformv1.T
 		return false, err
 	}
 
-	err := r.Get(ctx, client.ObjectKeyFromObject(quota), quota)
+	err = r.Get(ctx, client.ObjectKeyFromObject(quota), quota)
 	if err == nil {
 		log.Info("Resource quota already exists", "namespace", quota.Namespace)
 		return false, nil

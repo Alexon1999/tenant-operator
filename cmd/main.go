@@ -43,6 +43,7 @@ import (
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
 	"platform.capgemini.com/tenant-operator/internal/controller"
+	"platform.capgemini.com/tenant-operator/internal/policy"
 	webhookv1 "platform.capgemini.com/tenant-operator/internal/webhook/v1"
 	// +kubebuilder:scaffold:imports
 )
@@ -218,10 +219,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	policyCfg := policy.DefaultConfig()
 	if err := (&controller.TenantReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Tracer: otel.Tracer("tenant-operator"),
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Tracer:         otel.Tracer("tenant-operator"),
+		Policy:         *policy.NewPolicyEngine(policyCfg),
+		ResourcePolicy: policy.ResourcePolicy{Profiles: policyCfg.Profiles},
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "tenant")
 		os.Exit(1)

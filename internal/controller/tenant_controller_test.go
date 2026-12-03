@@ -9,16 +9,20 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	platformv1 "platform.capgemini.com/tenant-operator/api/v1"
+	"platform.capgemini.com/tenant-operator/internal/policy"
 )
 
 const (
 	testTenantName  = "team-a"
 	testStorageSize = "100Gi"
+	testIsolation   = "strict"
+	testPVCName     = "tenant-storage"
 )
 
 func testScheme() *runtime.Scheme {
@@ -35,14 +39,16 @@ func buildTenant() *platformv1.Tenant {
 	tenant.Spec.Size = "medium"
 	tenant_storage_size := testStorageSize
 	tenant.Spec.Storage.Size = tenant_storage_size
-	tenant.Spec.Network.Isolation = "strict"
+	tenant.Spec.Network.Isolation = testIsolation
 	return tenant
 }
 
 func makeReconciler(c client.Client) *TenantReconciler {
 	return &TenantReconciler{
-		Client: c,
-		Scheme: testScheme(),
+		Client:         c,
+		Scheme:         testScheme(),
+		Recorder:       events.NewFakeRecorder(10),
+		ResourcePolicy: policy.ResourcePolicy{Profiles: policy.DefaultProfiles()},
 	}
 }
 
@@ -89,7 +95,7 @@ func TestReconcile_CreatesPVC(t *testing.T) {
 
 	pvc := &corev1.PersistentVolumeClaim{}
 	err := c.Get(context.Background(),
-		types.NamespacedName{Name: "tenant-storage", Namespace: testTenantName}, pvc)
+		types.NamespacedName{Name: testPVCName, Namespace: testTenantName}, pvc)
 	if err != nil {
 		t.Fatalf("pvc not created: %v", err)
 	}
