@@ -4,149 +4,94 @@
 ## Description
 // TODO(user): An in-depth paragraph about your project and overview of use
 
-## Getting Started
+## Installation
 
-### Tenant scope and migration
+L'opérateur introduit une CRD cluster-scoped `Tenant` (`platform.capgemini.com/v1`).
+Pour chaque Tenant, il provisionne un Namespace du même nom et un ResourceQuota `tenant-quota`.
 
-Tenants are cluster-scoped and must not specify `metadata.namespace`. Their names
-must be unique across the cluster. A newly created Namespace is owned by its
-Tenant and can be garbage-collected when that Tenant is deleted. Existing
-Namespaces are not automatically adopted.
+### Prérequis
 
-The scope of an installed CRD cannot be changed in place. Before migrating from
-the namespaced CRD, back up all Tenant resources and plan for duplicate names
-across namespaces. Replacing the CRD deletes its existing custom resources;
-preserve any dependent resources as needed, then install the cluster-scoped CRD
-and recreate the Tenants without `metadata.namespace` or server-managed
-metadata. Review the impact on existing Namespaces before deleting resources.
+- Go v1.24.6+ (uniquement pour `make run` / les tests)
+- Docker, [kind](https://kind.sigs.k8s.io/) et `kubectl`
+- [cert-manager](https://cert-manager.io/) dans le cluster (requis par `config/default` pour les certificats du webhook)
 
-### Prerequisites
-- go version v1.24.6+
-- docker version 17.03+.
-- kubectl version v1.11.3+.
-- Access to a Kubernetes v1.11.3+ cluster.
-
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+Créer un cluster kind et installer cert-manager :
 
 ```sh
-make docker-build docker-push IMG=<some-registry>/tenant-operator:tag
+kind create cluster --name tenant-operator
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+kubectl -n cert-manager wait --for=condition=Available deployment --all --timeout=120s
 ```
 
-**NOTE:** This image ought to be published in the personal registry you specified.
-And it is required to have access to pull the image from the working environment.
-Make sure you have the proper permission to the registry if the above commands don’t work.
+### Option A — Développement local (CRD seule)
 
-**Install the CRDs into the cluster:**
+`make install` n'installe que la CRD ; le contrôleur tourne sur votre poste, contre le contexte kubeconfig courant.
+Les webhooks ne sont pas déployés dans ce mode.
 
 ```sh
 make install
+make run
 ```
 
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
+### Option B — Déploiement complet dans le cluster
+
+Construire l'image (le tag `tenant-operator:dev` est celui référencé par `config/manager/kustomization.yaml`), la charger dans kind, puis déployer :
 
 ```sh
-make deploy IMG=<some-registry>/tenant-operator:tag
+make docker-build IMG=tenant-operator:dev
+kind load docker-image tenant-operator:dev --name tenant-operator
+kubectl apply -k config/default
+kubectl -n tenant-operator-system rollout status deployment/tenant-operator-controller-manager
 ```
 
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
-privileges or be logged in as admin.
-
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
+**Alternative : `make deploy`.** Il régénère les manifests, fixe l'image passée via `IMG` (en modifiant `config/manager/kustomization.yaml`) puis applique `config/default`. À utiliser pour déployer une autre image, par exemple depuis un registre :
 
 ```sh
-kubectl apply -k config/samples/
+make deploy IMG=<registry>/tenant-operator:<tag>   # remplace kubectl apply -k config/default
+make undeploy                                      # désinstallation correspondante
 ```
 
->**NOTE**: Ensure that the samples has default values to test it out.
+> Si vous obtenez des erreurs RBAC, utilisez un contexte avec les droits `cluster-admin`.
 
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
+### Utilisation
+
+Un Tenant est cluster-scoped : pas de `metadata.namespace`, nom unique dans tout le cluster.
 
 ```sh
-kubectl delete -k config/samples/
+kubectl apply -f config/samples/platform_v1_tenant.yaml   # ou : kubectl apply -k config/samples/
 ```
 
-**Delete the APIs(CRDs) from the cluster:**
+```yaml
+apiVersion: platform.capgemini.com/v1
+kind: Tenant
+metadata:
+  name: team-a
+spec:
+  size: medium          # défaut : medium
+  storage:
+    size: 100Gi
+  network:
+    isolation: strict   # strict | open
+```
+
+Vérification :
 
 ```sh
-make uninstall
+kubectl get tenants
+kubectl get namespace team-a
+kubectl -n team-a get resourcequota tenant-quota
 ```
 
-**UnDeploy the controller from the cluster:**
+### Désinstallation
 
 ```sh
-make undeploy
+kubectl delete -k config/samples/     # supprime les Tenants (Namespace et quota supprimés par garbage collection)
+kubectl delete -k config/default      # Option B : retire l'opérateur, la CRD et le RBAC
+make uninstall                        # Option A : retire la CRD
+kind delete cluster --name tenant-operator   # optionnel : supprime le cluster
 ```
 
-## Project Distribution
-
-Following the options to release and provide this solution to the users.
-
-### By providing a bundle with all YAML files
-
-1. Build the installer for the image built and published in the registry:
-
-```sh
-make build-installer IMG=<some-registry>/tenant-operator:tag
-```
-
-**NOTE:** The makefile target mentioned above generates an 'install.yaml'
-file in the dist directory. This file contains all the resources built
-with Kustomize, which are necessary to install this project without its
-dependencies.
-
-2. Using the installer
-
-Users can just run 'kubectl apply -f <URL for YAML BUNDLE>' to install
-the project, i.e.:
-
-```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/tenant-operator/<tag or branch>/dist/install.yaml
-```
-
-### By providing a Helm Chart
-
-1. Build the chart using the optional helm plugin
-
-```sh
-kubebuilder edit --plugins=helm/v2-alpha
-```
-
-2. See that a chart was generated under 'dist/chart', and users
-can obtain this solution from there.
-
-**NOTE:** If you change the project, you need to update the Helm Chart
-using the same command above to sync the latest changes. Furthermore,
-if you create webhooks, you need to use the above command with
-the '--force' flag and manually ensure that any custom configuration
-previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml'
-is manually re-applied afterwards.
-
-## Contributing
-// TODO(user): Add detailed information on how you would like others to contribute to this project
-
-**NOTE:** Run `make help` for more information on all potential `make` targets
-
-More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
-
-## License
-
-Copyright 2026.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+> Supprimer la CRD supprime tous les Tenants existants. Supprimez d'abord les Tenants tant que l'opérateur tourne.
 
 # Tous les commandes utiles
 
@@ -171,3 +116,14 @@ create api
 ```bash
 kubebuilder create api --group <group> --version <version> --kind <kind>
 ```
+
+
+export IMG=<registry>/tenant-operator:dev
+make docker-build IMG=$IMG
+make docker-push IMG=$IMG
+kind load docker-image $IMG --name formation-e2e     # facultatif
+docker run --rm $IMG id                              # non-root ?
+hack/e2e.sh                                           # re-run complet
+trivy image $IMG --severity CRITICAL
+syft scan $IMG -o cyclonedx-json > sbom.json
+kubectl apply -k config/default
